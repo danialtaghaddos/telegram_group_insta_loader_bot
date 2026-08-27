@@ -372,31 +372,21 @@ async def _resolve_user_id(context: ContextTypes.DEFAULT_TYPE, user_arg: str) ->
     return user_id, username
 
 
-async def _add_single_moderator(context: ContextTypes.DEFAULT_TYPE, user_arg: str) -> tuple[bool, str]:
-    """Add a single moderator by username or user ID.
-    
+async def _add_moderator_result(context: ContextTypes.DEFAULT_TYPE, user_id: int, username: Optional[str]) -> tuple[bool, str]:
+    """Add an already-resolved user as moderator.
+
     Returns:
         Tuple of (success, message) where message describes the result.
     """
-    user_arg = user_arg.strip()
-    if not user_arg:
-        return False, "Empty argument"
-    
-    user_id, username = await _resolve_user_id(context, user_arg)
-    
-    if user_id is None:
-        display = f"@{escape_markdown(username)}" if username else user_arg
-        return False, f"❌ Could not find user `{escape_markdown(user_arg)}`"
-    
+    display_name = f"@{escape_markdown(username)}" if username else f"User ID `{user_id}`"
+
     # Check if already a moderator
     if user_id in moderators:
-        display_name = f"@{escape_markdown(username)}" if username else f"User ID `{user_id}`"
         return False, f"⚠️ {display_name} (ID: `{user_id}`) is already a moderator"
-    
+
     # Add as moderator
     add_moderator(user_id)
-    display_name = f"@{escape_markdown(username)}" if username else f"User ID `{user_id}`"
-    
+
     # Notify the new moderator
     try:
         await context.bot.send_message(
@@ -415,63 +405,81 @@ async def _add_single_moderator(context: ContextTypes.DEFAULT_TYPE, user_arg: st
         )
     except Exception as e:
         logger.error(f"Failed to notify new moderator: {e}")
-    
+
     return True, f"✅ {display_name} (ID: `{user_id}`) has been added as a moderator."
+
+
+async def _add_single_moderator(context: ContextTypes.DEFAULT_TYPE, user_arg: str) -> tuple[bool, str]:
+    """Add a single moderator by username or user ID.
+
+    Returns:
+        Tuple of (success, message) where message describes the result.
+    """
+    user_arg = user_arg.strip()
+    if not user_arg:
+        return False, "Empty argument"
+
+    user_id, username = await _resolve_user_id(context, user_arg)
+
+    if user_id is None:
+        return False, f"❌ Could not find user `{escape_markdown(user_arg)}`"
+
+    return await _add_moderator_result(context, user_id, username)
 
 
 async def add_moderator_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /addMods command - admin adds moderator(s) by username or user ID.
-    
+
     Supports adding multiple moderators at once using comma-separated values.
+    For users without a @username, reply to one of their messages with /addMods
+    instead of (or in addition to) passing arguments.
     Examples:
         /addMods @username
         /addMods 123456789
         /addMods @user1,@user2,123456789
         /addMods @user1 123456789 @user2
+        (reply to a user's message) /addMods
     """
     if not is_admin(update):
         return
-    
-    if not context.args or len(context.args) < 1:
-        await update.message.reply_text(
-            "❌ Please provide a username or user ID.\n"
-            "Usage: /addMods @username OR /addMods <user_id>\n"
-            "You can also add multiple moderators at once:\n"
-            "/addMods @user1,@user2,123456789"
-        )
-        return
-    
+
     # Parse all arguments and split by comma for each argument
     all_user_args = []
-    for arg in context.args:
+    for arg in context.args or []:
         # Split each argument by comma to support comma-separated lists
         parts = [p.strip() for p in arg.split(',') if p.strip()]
         all_user_args.extend(parts)
-    
-    if not all_user_args:
+
+    # A reply to a user's message lets us add them directly by ID, no
+    # username or lookup required - the only way to add usernameless users.
+    replied = update.message.reply_to_message
+    reply_target = replied.from_user if replied and replied.from_user else None
+
+    if not all_user_args and not reply_target:
         await update.message.reply_text(
-            "❌ No valid usernames or user IDs provided.\n"
+            "❌ Please provide a username or user ID, or reply to the user's message.\n"
             "Usage: /addMods @username OR /addMods <user_id>\n"
+            "For users without a @username, reply to one of their messages with /addMods.\n"
             "You can also add multiple moderators at once:\n"
             "/addMods @user1,@user2,123456789"
         )
         return
-    
+
+    results = []
+    if reply_target:
+        results.append(await _add_moderator_result(context, reply_target.id, reply_target.username))
+    for user_arg in all_user_args:
+        results.append(await _add_single_moderator(context, user_arg))
+
     # If only one moderator, use the simple single-message format
-    if len(all_user_args) == 1:
-        success, message = await _add_single_moderator(context, all_user_args[0])
+    if len(results) == 1:
+        success, message = results[0]
         await update.message.reply_text(
             message + "\n\nThey can now activate the bot in any chat they are a member of." if success else message,
             parse_mode="Markdown"
         )
         return
-    
-    # For multiple moderators, process all and provide a summary
-    results = []
-    for user_arg in all_user_args:
-        success, message = await _add_single_moderator(context, user_arg)
-        results.append((success, message))
-    
+
     # Build summary message
     successful = [msg for success, msg in results if success]
     failed = [msg for success, msg in results if not success]
@@ -696,7 +704,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text += "/approve user_id - Approve moderator access request\n"
         text += "/deny user_id - Deny moderator access request\n"
         text += "/requests - View pending moderator access requests\n"
-        text += "/addMods @username - Add moderator (supports multiple: @u1,@u2,123)\n"
+        text += "/addMods @username - Add moderator (supports multiple: @u1,@u2,123; reply to a message to add a usernameless user)\n"
         text += "/removemod @username - Remove moderator\n"
         text += "/load - Reply to a message with links to download content, works in any chat\n"
         text += "/hold - Reply to a user's message in a group to put them on hold (their links are ignored)\n"

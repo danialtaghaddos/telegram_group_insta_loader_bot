@@ -96,7 +96,7 @@ Optional env vars:
 - `/listMods` — All moderators
 - `/approve <user_id>` / `/deny <user_id>` — Handle moderator access requests
 - `/requests` — View pending access requests
-- `/addMods @username` / `/removemod @username` — Direct moderator management
+- `/addMods @username` / `/removemod @username` — Direct moderator management. `/addMods` also accepts numeric user IDs, comma-separated lists for batch adds, and can be used by replying to a user's message (needed for users without a `@username`)
 - `/load` — Reply to a message containing links to force-download
 - `/holdList` — List all users currently on hold
 - `/activation_requests` — View pending chat activation requests
