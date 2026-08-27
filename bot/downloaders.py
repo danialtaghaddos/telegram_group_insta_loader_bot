@@ -2,9 +2,10 @@
 import os, shutil, asyncio, subprocess, yt_dlp, tempfile
 import re
 import json
+import time
 import requests as requests_module
 
-from .config import logger
+from .config import logger, BOT_TOKEN, ADMIN_USER_ID
 from .storage import (
     load_instagram_cookies,
     load_facebook_cookies,
@@ -13,6 +14,71 @@ from .storage import (
 )
 
 TMP_PATH = tempfile.gettempdir()
+
+# Matches yt-dlp warnings/errors indicating expired, invalid, or rotated
+# cookies (e.g. "The provided YouTube account cookies are no longer valid.
+# They have likely been rotated in the browser as a security measure.")
+_COOKIE_ISSUE_RE = re.compile(
+    r"cookies?[^.\n]{0,60}(no longer valid|invalid|expired|rotated)",
+    re.IGNORECASE,
+)
+
+# Avoid spamming the admin: at most one notification per platform per hour.
+_COOKIE_NOTICE_COOLDOWN_SECONDS = 3600
+_last_cookie_notice: dict[str, float] = {}
+
+
+def _maybe_notify_cookie_issue(platform: str, message: str) -> None:
+    """If `message` looks like a yt-dlp cookie-expiration warning/error,
+    alert the admin (rate-limited per platform)."""
+    if not _COOKIE_ISSUE_RE.search(message):
+        return
+
+    now = time.time()
+    last = _last_cookie_notice.get(platform, 0)
+    if now - last < _COOKIE_NOTICE_COOLDOWN_SECONDS:
+        return
+    _last_cookie_notice[platform] = now
+
+    logger.warning(f"Detected possible {platform} cookie expiration: {message}")
+
+    if not (ADMIN_USER_ID and BOT_TOKEN):
+        return
+    try:
+        requests_module.post(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+            data={
+                "chat_id": ADMIN_USER_ID,
+                "text": (
+                    f"⚠️ {platform} cookies appear to be expired/invalid. "
+                    f"Downloads from {platform} may fail until they're refreshed.\n\n"
+                    f"yt-dlp says:\n{message}"
+                ),
+            },
+            timeout=10,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to notify admin about {platform} cookie issue: {e}")
+
+
+class _YtdlpAlertLogger:
+    """yt-dlp logger that forwards warnings/errors to the app logger and
+    flags cookie-expiration messages for admin notification. yt-dlp routes
+    all output through this when set, ignoring `quiet`/`no_warnings`."""
+
+    def __init__(self, platform: str):
+        self.platform = platform
+
+    def debug(self, msg):
+        pass
+
+    def warning(self, msg):
+        logger.warning(f"[yt-dlp/{self.platform}] {msg}")
+        _maybe_notify_cookie_issue(self.platform, msg)
+
+    def error(self, msg):
+        logger.error(f"[yt-dlp/{self.platform}] {msg}")
+        _maybe_notify_cookie_issue(self.platform, msg)
 
 
 def _video_format_selector(height_cap: int | None) -> str:
@@ -168,6 +234,7 @@ async def fetch_instagram_caption(url: str) -> str:
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
+            "logger": _YtdlpAlertLogger("Instagram"),
             "skip_download": True,
             "cookiefile": cookiefile,
             "extract_flat": False,
@@ -297,10 +364,12 @@ def get_twitter_cookies_file():
 async def download_with_ytdlp(url: str, temp_dir: str, height_cap: int | None = None):
     is_facebook = "facebook.com" in url or "fb.watch" in url
     cookiefile = get_facebook_cookies_file() if is_facebook else get_instagram_cookies_file()
+    platform = "Facebook" if is_facebook else "Instagram"
 
     ydl_opts = {
         "outtmpl": f"{temp_dir}/%(id)s.%(ext)s",
         "quiet": True,
+        "logger": _YtdlpAlertLogger(platform),
         "cookiefile": cookiefile,
         "format": _video_format_selector(height_cap),
         "merge_output_format": "mp4",
@@ -365,6 +434,7 @@ async def download_youtube_audio(url: str, temp_dir: str, format: str = "m4a", b
         "outtmpl": f"{temp_dir}/%(id)s.%(ext)s",
         "quiet": True,
         "no_warnings": False,  # Show warnings for debugging
+        "logger": _YtdlpAlertLogger("YouTube"),
         "cookiefile": cookiefile,  # Use YouTube cookies if available
         "format": "bestaudio/best",
         "extract_flat": False,
@@ -420,6 +490,7 @@ async def download_twitter(url: str, temp_dir: str, height_cap: int | None = Non
     ydl_opts = {
         "outtmpl": f"{temp_dir}/%(id)s.%(ext)s",
         "quiet": True,
+        "logger": _YtdlpAlertLogger("Twitter/X"),
         "cookiefile": cookiefile,
         "format": _video_format_selector(height_cap),
         "merge_output_format": "mp4",
@@ -448,6 +519,7 @@ async def download_youtube_video(url: str, temp_dir: str, height_cap: int = 720)
     ydl_opts = {
         "outtmpl": f"{temp_dir}/%(id)s.%(ext)s",
         "quiet": True,
+        "logger": _YtdlpAlertLogger("YouTube"),
         "cookiefile": cookiefile,
         "format": _video_format_selector(height_cap),
         "merge_output_format": "mp4",

@@ -188,6 +188,47 @@ fi
 
 echo ""
 
+# Step 7.5: Auto-update yt-dlp daily (YouTube/Instagram/Facebook break yt-dlp
+# extractors often; frequent 403 errors usually mean it's gone stale)
+print_info "Setting up daily yt-dlp auto-update..."
+
+cat > /etc/systemd/system/yt-dlp-update.service << EOF
+[Unit]
+Description=Upgrade yt-dlp and restart ${SERVICE_NAME}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=${BOT_DIR}
+ExecStart=${BOT_DIR}/venv/bin/pip install --upgrade --no-cache-dir yt-dlp
+ExecStartPost=/bin/systemctl restart ${SERVICE_NAME}
+EOF
+
+cat > /etc/systemd/system/yt-dlp-update.timer << 'EOF'
+[Unit]
+Description=Daily yt-dlp upgrade check
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=1800
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now yt-dlp-update.timer
+
+if [ $? -eq 0 ]; then
+    print_success "yt-dlp will auto-update daily (~04:00) and restart the bot if it upgraded"
+else
+    print_error "Failed to register yt-dlp auto-update timer"
+fi
+
+echo ""
+
 # Step 8: Create helper scripts
 print_info "Creating helper scripts..."
 
@@ -279,5 +320,9 @@ echo "   ./check_bot.sh status"
 echo "   ./check_bot.sh follow"
 echo ""
 print_info "5. The bot will auto-start on reboot (systemd enabled)"
+echo ""
+print_info "6. yt-dlp auto-updates daily at ~04:00 (restarts the bot after upgrading)"
+echo "   Check it: systemctl list-timers yt-dlp-update.timer"
+echo "   Run now:  systemctl start yt-dlp-update.service"
 echo ""
 print_success "You're all set!"
