@@ -201,7 +201,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=${BOT_DIR}
-ExecStart=${BOT_DIR}/venv/bin/pip install --upgrade --no-cache-dir yt-dlp
+ExecStart=${BOT_DIR}/venv/bin/pip install --upgrade --no-cache-dir yt-dlp[default]
 ExecStartPost=/bin/systemctl restart ${SERVICE_NAME}
 EOF
 

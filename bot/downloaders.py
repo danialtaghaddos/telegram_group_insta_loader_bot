@@ -17,6 +17,10 @@ from .storage import (
 
 TMP_PATH = tempfile.gettempdir()
 
+# Name YouTube files after the video title. Capped in bytes, not characters, since
+# filesystems limit names to 255 bytes and non-Latin titles use several per character.
+YOUTUBE_FILENAME_TEMPLATE = "%(title).150B.%(ext)s"
+
 # Matches yt-dlp warnings/errors indicating expired, invalid, or rotated
 # cookies (e.g. "The provided YouTube account cookies are no longer valid.
 # They have likely been rotated in the browser as a security measure.")
@@ -81,6 +85,15 @@ class _YtdlpAlertLogger:
     def error(self, msg):
         logger.error(f"[yt-dlp/{self.platform}] {msg}")
         _maybe_notify_cookie_issue(self.platform, msg)
+
+
+def _youtube_js_runtimes() -> dict:
+    """JavaScript runtimes yt-dlp may use to solve YouTube's challenges.
+
+    yt-dlp only enables deno by default, but our install scripts and Dockerfile
+    provide Node.js (20+ required). The solver scripts come from yt-dlp-ejs,
+    installed through the yt-dlp[default] extra."""
+    return {"deno": {}, "node": {}}
 
 
 def _video_format_selector(height_cap: int | None) -> str:
@@ -478,7 +491,8 @@ async def download_youtube_audio(url: str, temp_dir: str, format: str = "m4a", b
     cookiefile = get_youtube_cookies_file()
 
     ydl_opts = {
-        "outtmpl": f"{temp_dir}/%(id)s.%(ext)s",
+        "outtmpl": f"{temp_dir}/{YOUTUBE_FILENAME_TEMPLATE}",
+        "js_runtimes": _youtube_js_runtimes(),
         "quiet": True,
         "no_warnings": False,  # Show warnings for debugging
         "logger": _YtdlpAlertLogger("YouTube"),
@@ -564,7 +578,8 @@ async def download_youtube_video(url: str, temp_dir: str, height_cap: int = 720)
     cookiefile = get_youtube_cookies_file()
 
     ydl_opts = {
-        "outtmpl": f"{temp_dir}/%(id)s.%(ext)s",
+        "outtmpl": f"{temp_dir}/{YOUTUBE_FILENAME_TEMPLATE}",
+        "js_runtimes": _youtube_js_runtimes(),
         "quiet": True,
         "logger": _YtdlpAlertLogger("YouTube"),
         "cookiefile": cookiefile,

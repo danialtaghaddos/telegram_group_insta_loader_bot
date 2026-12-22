@@ -108,6 +108,16 @@ def generate_thumbnail(file_path: str, duration: int = 0) -> str | None:
         return None
 
 
+def _replace_original(input_path: str, output_path: str) -> str:
+    """Delete the original and give the processed file its name, so users see
+    e.g. "Title.mp4" rather than "Title_ios.mp4". Returns the final path."""
+    if os.path.exists(input_path) and input_path != output_path:
+        os.unlink(input_path)
+    final_path = os.path.splitext(input_path)[0] + ".mp4"
+    os.replace(output_path, final_path)
+    return final_path
+
+
 def _remux_faststart(input_path: str) -> str:
     """Stream-copy remux to move the moov atom to the front of the file, so
     Telegram's progressive player can render video instead of playing audio
@@ -118,9 +128,7 @@ def _remux_faststart(input_path: str) -> str:
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5400)
         logger.info(f"✅ faststart remux fallback succeeded: {output_path}")
-        if os.path.exists(input_path) and input_path != output_path:
-            os.unlink(input_path)
-        return output_path
+        return _replace_original(input_path, output_path)
     except Exception as e:
         logger.warning(f"faststart remux fallback failed for {input_path}: {e}")
         return input_path
@@ -130,9 +138,7 @@ def _run_ffmpeg(cmd: list[str], input_path: str, output_path: str, label: str, f
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=3600)
         logger.info(f"✅ {label} succeeded: {output_path}")
-        if os.path.exists(input_path) and input_path != output_path:
-            os.unlink(input_path)
-        return output_path
+        return _replace_original(input_path, output_path)
     except subprocess.TimeoutExpired:
         logger.warning(f"ffmpeg timeout - skipping {label} for {input_path}")
     except subprocess.CalledProcessError as e:
