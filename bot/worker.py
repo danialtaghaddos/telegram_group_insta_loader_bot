@@ -10,7 +10,7 @@ from telegram import InputMediaPhoto, InputMediaVideo, InlineKeyboardButton, Inl
 from bot.utils import get_file_size_mb, compress_audio
 
 from .video import compress_video, get_video_metadata
-from .downloaders import download_media, fetch_instagram_caption
+from .downloaders import download_media, fetch_instagram_caption, resolve_instagram_share_url
 from .config import queue, logger, active_tasks, large_file_captions, ADMIN_USER_ID, UploadCancelledError
 from .telethon_client import upload_to_admin_chat
 
@@ -174,6 +174,9 @@ async def worker():
                     with suppress(Exception):
                         await status_msg.delete()
                     continue
+
+                # Share links must become real post URLs for yt-dlp and caption lookup
+                url = await resolve_instagram_share_url(url)
 
                 # Download media
                 files = await download_media(url, temp_dir, quality)

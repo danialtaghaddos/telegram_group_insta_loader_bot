@@ -30,7 +30,10 @@ def extract_social_urls(text: str):
             path_match = re.search(r'instagram\.com/([^\s?#]+)', url_lower)
             if path_match:
                 full_path = path_match.group(1)
-                if not re.search(r'(^|/)(reel|p|tv|reels)/', full_path):
+                # Share links (/share/<id>, /share/reel/<id>, /share/p/<id>) are
+                # resolved to the real post URL by the worker
+                is_share = re.match(r'share/[^/]', full_path)
+                if not is_share and not re.search(r'(^|/)(reel|p|tv|reels)/', full_path):
                     continue
 
         # Skip Facebook stories

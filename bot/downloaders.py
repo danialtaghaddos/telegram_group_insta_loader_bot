@@ -3,6 +3,8 @@ import os, shutil, asyncio, subprocess, yt_dlp, tempfile
 import re
 import json
 import time
+from urllib.parse import urljoin
+
 import requests as requests_module
 
 from .config import logger, BOT_TOKEN, ADMIN_USER_ID
@@ -102,6 +104,51 @@ def _video_format_selector(height_cap: int | None) -> str:
         "bv*[filesize_approx<=50M]/"
         "bv*[height<=720]/best"
     )
+
+
+_INSTAGRAM_SHARE_RE = re.compile(r"https?://(?:www\.)?instagram\.com/share/[^/?#]", re.IGNORECASE)
+_INSTAGRAM_POST_RE = re.compile(
+    r"https?://(?:www\.)?instagram\.com/(?:[^/?#]+/)?(p|tv|reels?)/([A-Za-z0-9_-]+)",
+    re.IGNORECASE,
+)
+
+
+def _resolve_instagram_share_url(url: str) -> str:
+    # Instagram only answers with an HTTP redirect when the request looks like
+    # a same-origin navigation; otherwise it returns a 200 JavaScript page.
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    try:
+        response = requests_module.head(url, headers=headers, allow_redirects=False, timeout=15)
+        location = urljoin(url, response.headers.get("Location", ""))
+    except requests_module.RequestException as e:
+        logger.warning(f"Failed to resolve Instagram share link {url}: {e}")
+        return url
+
+    match = _INSTAGRAM_POST_RE.match(location)
+    if not match or _INSTAGRAM_SHARE_RE.match(location):
+        logger.warning(
+            f"Instagram share link {url} did not resolve to a post "
+            f"(HTTP {response.status_code}, location: {location})"
+        )
+        return url
+
+    resolved = f"https://www.instagram.com/{match.group(1)}/{match.group(2)}/"
+    logger.info(f"Resolved Instagram share link {url} -> {resolved}")
+    return resolved
+
+
+async def resolve_instagram_share_url(url: str) -> str:
+    """Resolve an instagram.com/share/... link to its canonical post URL.
+
+    Other URLs, and share links that can't be resolved, are returned unchanged."""
+    if not _INSTAGRAM_SHARE_RE.match(url):
+        return url
+    return await asyncio.to_thread(_resolve_instagram_share_url, url)
 
 
 def _shortcode_to_pk(shortcode: str) -> int:
